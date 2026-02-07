@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MIDI Sequencer - Node Graph Prototype</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #1a1a1a;
+      color: #fff;
+      overflow: hidden;
+    }
+
+    #app {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+
+    /* Transport */
+    #transport {
+      background: #2a2a2a;
+      padding: 12px 20px;
+      border-bottom: 1px solid #3a3a3a;
+      display: flex;
+      gap: 20px;
+      align-items: center;
+    }
+
+    .transport-btn {
+      background: #4a4a4a;
+      border: none;
+      color: #fff;
+      padding: 8px 16px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 14px;
+      transition: background 0.2s;
+    }
+
+    .transport-btn:hover {
+      background: #5a5a5a;
+    }
+
+    .transport-btn.playing {
+      background: #22c55e;
+    }
+
+    .bpm-control {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .bpm-control input {
+      width: 60px;
+      padding: 6px;
+      background: #3a3a3a;
+      border: 1px solid #4a4a4a;
+      color: #fff;
+      border-radius: 4px;
+    }
+
+    /* Node Graph Canvas */
+    #graph-container {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+      background: #1a1a1a;
+      background-image: 
+        linear-gradient(#2a2a2a 1px, transparent 1px),
+        linear-gradient(90deg, #2a2a2a 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+
+    .node {
+      position: absolute;
+      background: #2d2d2d;
+      border: 2px solid #4a4a4a;
+      border-radius: 8px;
+      padding: 12px;
+      min-width: 220px;
+      cursor: move;
+      user-select: none;
+    }
+
+    .node.selected {
+      border-color: #3b82f6;
+      box-shadow: 0 0 12px rgba(59, 130, 246, 0.5);
+    }
+
+    .node-header {
+      font-weight: 600;
+      margin-bottom: 8px;
+      font-size: 14px;
+      color: #e0e0e0;
+      text-align: center;
+    }
+
+    .node-playhead {
+      height: 4px;
+      background: #3a3a3a;
+      border-radius: 2px;
+      margin: 8px 0;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .playhead-progress {
+      height: 100%;
+      background: #3b82f6;
+      width: 0%;
+      transition: width 0.05s linear;
+    }
+
+    .node-inputs, .node-outputs {
+      margin: 8px 0;
+      font-size: 11px;
+    }
+
+    .port-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 4px 0;
+      padding: 3px 0;
+    }
+
+    .port-label {
+      flex: 1;
+      color: #999;
+    }
+
+    .port-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      border: 2px solid;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    .port-dot.input {
+      background: #1a1a1a;
+      border-color: #f59e0b;
+    }
+
+    .port-dot.input.active {
+      background: #f59e0b;
+      box-shadow: 0 0 8px #f59e0b;
+    }
+
+    .port-dot.output {
+      background: #1a1a1a;
+      border-color: #8b5cf6;
+    }
+
+    .port-dot.output.active {
+      background: #8b5cf6;
+      box-shadow: 0 0 8px #8b5cf6;
+      animation: pulse 0.3s ease-out;
+    }
+
+    @keyframes pulse {
+      0% { transform: scale(1); }
+      50% { transform: scale(1.3); }
+      100% { transform: scale(1); }
+    }
+
+    .input-control {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .input-control input {
+      width: 50px;
+      padding: 2px 4px;
+      background: #1a1a1a;
+      border: 1px solid #4a4a4a;
+      color: #fff;
+      border-radius: 3px;
+      font-size: 10px;
+    }
+
+    .input-control button {
+      padding: 2px 6px;
+      background: #4a4a4a;
+      border: none;
+      color: #fff;
+      border-radius: 3px;
+      cursor: pointer;
+      font-size: 10px;
+    }
+
+    .input-control button:hover {
+      background: #5a5a5a;
+    }
+
+    .input-control button.active {
+      background: #22c55e;
+    }
+
+    .section-title {
+      font-size: 10px;
+      color: #666;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-top: 8px;
+      margin-bottom: 4px;
+      border-bottom: 1px solid #3a3a3a;
+      padding-bottom: 2px;
+    }
+
+    /* Piano Roll */
+    #piano-roll {
+      height: 300px;
+      background: #222;
+      border-top: 1px solid #3a3a3a;
+      display: flex;
+      flex-direction: column;
+    }
+
+    #piano-roll-header {
+      padding: 8px 12px;
+      background: #2a2a2a;
+      border-bottom: 1px solid #3a3a3a;
+      font-size: 13px;
+      font-weight: 500;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    #piano-roll-canvas-container {
+      flex: 1;
+      position: relative;
+      overflow: auto;
+    }
+
+    #piano-roll-canvas {
+      display: block;
+      cursor: crosshair;
+    }
+
+    .add-node-btn {
+      position: absolute;
+      top: 20px;
+      right: 20px;
+      background: #3b82f6;
+      border: none;
+      color: #fff;
+      padding: 10px 16px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 500;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+      z-index: 10;
+    }
+
+    .add-node-btn:hover {
+      background: #2563eb;
+    }
+
+    .instructions {
+      position: absolute;
+      bottom: 320px;
+      left: 20px;
+      background: rgba(42, 42, 42, 0.95);
+      padding: 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      line-height: 1.6;
+      color: #999;
+      max-width: 300px;
+      border: 1px solid #3a3a3a;
+    }
+
+    .instructions strong {
+      color: #fff;
+      display: block;
+      margin-bottom: 4px;
+    }
+
+    .clear-notes-btn {
+      padding: 4px 12px;
+      background: #dc2626;
+      border: none;
+      color: #fff;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 12px;
+    }
+
+    .clear-notes-btn:hover {
+      background: #b91c1c;
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <!-- Transport Controls -->
+    <div id="transport">
+      <button class="transport-btn" id="play-btn">▶ Play</button>
+      <button class="transport-btn" id="stop-btn">■ Stop</button>
+      <div class="bpm-control">
+        <label>BPM:</label>
+        <input type="number" id="bpm-input" value="120" min="40" max="240">
+      </div>
+      <span id="status" style="color: #666; margin-left: auto;">Ready</span>
+    </div>
+
+    <!-- Node Graph Canvas -->
+    <div id="graph-container">
+      <button class="add-node-btn" id="add-node-btn">+ Add Chunk</button>
+      <div class="instructions">
+        <strong>Controls:</strong>
+        • Click nodes to select & edit<br>
+        • Drag nodes to move<br>
+        • Click piano roll to add notes<br>
+        • Drag note edges to resize<br>
+        • Click note to delete<br>
+        • Use trigger button to start chunk<br>
+        • Loop outputs pulse when loop ends
+      </div>
+    </div>
+
+    <!-- Piano Roll Editor -->
+    <div id="piano-roll">
+      <div id="piano-roll-header">
+        <div>Piano Roll - <span id="selected-chunk-name">No chunk selected</span></div>
+        <button class="clear-notes-btn" id="clear-notes-btn">Clear All Notes</button>
+      </div>
+      <div id="piano-roll-canvas-container">
+        <canvas id="piano-roll-canvas"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ===== DATA MODEL =====
+    let chunks = new Map();
+    let selectedChunkId = null;
+    let isPlaying = false;
+    let synth = null;
+    let chunkIdCounter = 0;
+
+    // Piano roll state
+    const PIANO_ROLL_CONFIG = {
+      noteHeight: 12,
+      lowestNote: 24, // C1
+      highestNote: 96, // C7
+      pixelsPerBeat: 80,
+      gridSnap: 0.25, // 1/16 note
+      keyWidth: 50
+    };
+
+    let draggingNote = null;
+    let resizingNote = null;
+    let dragStart = { x: 0, y: 0 };
+
+    // Node dragging state
+    let draggingNode = null;
+    let nodeOffset = { x: 0, y: 0 };
+
+    // ===== CHUNK CLASS =====
+    class Chunk {
+      constructor(id, name, x, y) {
+        this.id = id;
+        this.name = name;
+        this.notes = [];
+        this.length = 4; // bars
+        this.position = { x, y };
+        this.color = '#3b82f6';
+        this.playhead = 0; // 0 to 1
+        this.part = null;
+        this.sequence = null;
+        
+        // Input states
+        this.loopStart = 0; // in beats
+        this.loopEnd = 16; // in beats (4 bars)
+        this.transpose = 0; // semitones
+        this.isTriggered = false;
+        
+        // Output state
+        this.loopEndPulse = false;
+        this.lastBeat = -1;
+        
+        this.element = null;
+      }
+
+      addNote(pitch, start, duration, velocity = 100) {
+        this.notes.push({ 
+          id: Math.random().toString(36).substr(2, 9),
+          pitch, 
+          start, 
+          duration, 
+          velocity 
+        });
+        this.notes.sort((a, b) => a.start - b.start);
+      }
+
+      removeNote(noteId) {
+        this.notes = this.notes.filter(n => n.id !== noteId);
+      }
+
+      createSequence() {
+        if (this.sequence) {
+          this.sequence.dispose();
+        }
+
+        const loopLength = this.loopEnd - this.loopStart;
+        
+        this.sequence = new Tone.Sequence((time, beat) => {
+          // Play notes at this beat
+          const notesAtBeat = this.notes.filter(note => {
+            const adjustedStart = note.start - this.loopStart;
+            return adjustedStart >= 0 && Math.abs(adjustedStart - beat) < 0.01;
+          });
+
+          notesAtBeat.forEach(note => {
+            const transposedPitch = note.pitch + this.transpose;
+            synth.triggerAttackRelease(
+              Tone.Frequency(transposedPitch, "midi").toFrequency(),
+              note.duration,
+              time,
+              note.velocity / 127
+            );
+          });
+
+          // Update playhead
+          Tone.Draw.schedule(() => {
+            this.playhead = beat / loopLength;
+            
+            // Trigger output on loop end
+            if (beat === loopLength - this.loopStart && !this.loopEndPulse) {
+              this.loopEndPulse = true;
+              setTimeout(() => { 
+                this.loopEndPulse = false;
+                updateNodeUI(this);
+              }, 100);
+            }
+            
+            updateNodeUI(this);
+          }, time);
+        }, Array.from({length: Math.ceil(loopLength / PIANO_ROLL_CONFIG.gridSnap)}, (_, i) => i * PIANO_ROLL_CONFIG.gridSnap), `${PIANO_ROLL_CONFIG.gridSnap * 4}n`);
+
+        this.sequence.loop = true;
+      }
+
+      trigger() {
+        if (!this.isTriggered) {
+          this.isTriggered = true;
+          if (this.sequence && isPlaying) {
+            this.sequence.start();
+          }
+        }
+      }
+
+      stop() {
+        this.isTriggered = false;
+        if (this.sequence) {
+          this.sequence.stop();
+        }
+        this.playhead = 0;
+      }
+
+      setLoopPoints(start, end) {
+        this.loopStart = start;
+        this.loopEnd = end;
+        if (this.notes.length > 0) {
+          this.createSequence();
+          if (this.isTriggered && isPlaying) {
+            this.sequence.start();
+          }
+        }
+      }
+
+      setTranspose(semitones) {
+        this.transpose = semitones;
+      }
+    }
+
+    // ===== INITIALIZE =====
+    function init() {
+      // Initialize Tone.js
+      synth = new Tone.PolySynth(Tone.Synth, {
+        oscillator: { type: 'triangle' },
+        envelope: {
+          attack: 0.005,
+          decay: 0.1,
+          sustain: 0.3,
+          release: 0.8
+        }
+      }).toDestination();
+
+      Tone.Transport.bpm.value = 120;
+      
+      // Setup event listeners
+      document.getElementById('play-btn').addEventListener('click', togglePlay);
+      document.getElementById('stop-btn').addEventListener('click', stopPlayback);
+      document.getElementById('bpm-input').addEventListener('change', (e) => {
+        Tone.Transport.bpm.value = parseInt(e.target.value);
+      });
+      document.getElementById('add-node-btn').addEventListener('click', addChunk);
+      document.getElementById('clear-notes-btn').addEventListener('click', clearNotes);
+
+      // Piano roll canvas setup
+      const pianoCanvas = document.getElementById('piano-roll-canvas');
+      
+      resizePianoRoll();
+      window.addEventListener('resize', resizePianoRoll);
+      
+      pianoCanvas.addEventListener('mousedown', onPianoMouseDown);
+      pianoCanvas.addEventListener('mousemove', onPianoMouseMove);
+      pianoCanvas.addEventListener('mouseup', onPianoMouseUp);
+      pianoCanvas.addEventListener('mouseleave', onPianoMouseUp);
+
+      // Add initial chunk
+      addChunk();
+      
+      drawPianoRoll();
+    }
+
+    // ===== CHUNK MANAGEMENT =====
+    function addChunk() {
+      const id = `chunk-${chunkIdCounter++}`;
+      const x = 100 + (chunks.size * 250);
+      const y = 100 + (Math.random() * 100);
+      const chunk = new Chunk(id, `Chunk ${chunks.size + 1}`, x, y);
+      
+      // Add some default notes for testing
+      if (chunks.size === 0) {
+        chunk.addNote(60, 0, 0.5); // C4
+        chunk.addNote(64, 1, 0.5); // E4
+        chunk.addNote(67, 2, 0.5); // G4
+        chunk.addNote(60, 3, 0.5); // C4
+      }
+      
+      chunks.set(id, chunk);
+      createNodeElement(chunk);
+      
+      if (!selectedChunkId) {
+        selectChunk(id);
+      }
+      
+      updateStatus(`Added ${chunk.name}`);
+    }
+
+    function selectChunk(id) {
+      selectedChunkId = id;
+      
+      // Update visual selection
+      chunks.forEach(chunk => {
+        if (chunk.element) {
+          chunk.element.classList.toggle('selected', chunk.id === id);
+        }
+      });
+      
+      // Update piano roll
+      document.getElementById('selected-chunk-name').textContent = 
+        chunks.get(id)?.name || 'No chunk selected';
+      
+      drawPianoRoll();
+    }
+
+    // ===== NODE UI =====
+    function createNodeElement(chunk) {
+      const node = document.createElement('div');
+      node.className = 'node';
+      node.style.left = chunk.position.x + 'px';
+      node.style.top = chunk.position.y + 'px';
+      
+      node.innerHTML = `
+        <div class="node-header">${chunk.name}</div>
+        
+        <div class="node-playhead">
+          <div class="playhead-progress" data-playhead="${chunk.id}"></div>
+        </div>
+        
+        <div class="section-title">Inputs</div>
+        <div class="node-inputs">
+          <div class="port-row">
+            <div class="port-dot input" data-port="trigger" data-chunk="${chunk.id}"></div>
+            <div class="input-control">
+              <button class="trigger-btn" data-chunk="${chunk.id}">Trigger</button>
+            </div>
+          </div>
+          
+          <div class="port-row">
+            <div class="port-dot input" data-port="loop-start" data-chunk="${chunk.id}"></div>
+            <span class="port-label">Loop Start:</span>
+            <input type="number" class="loop-start-input" data-chunk="${chunk.id}" 
+                   value="${chunk.loopStart}" min="0" step="1" style="width: 40px">
+          </div>
+          
+          <div class="port-row">
+            <div class="port-dot input" data-port="loop-end" data-chunk="${chunk.id}"></div>
+            <span class="port-label">Loop End:</span>
+            <input type="number" class="loop-end-input" data-chunk="${chunk.id}" 
+                   value="${chunk.loopEnd}" min="1" step="1" style="width: 40px">
+          </div>
+          
+          <div class="port-row">
+            <div class="port-dot input" data-port="transpose" data-chunk="${chunk.id}"></div>
+            <span class="port-label">Transpose:</span>
+            <input type="number" class="transpose-input" data-chunk="${chunk.id}" 
+                   value="${chunk.transpose}" min="-24" max="24" step="1" style="width: 40px">
+          </div>
+        </div>
+        
+        <div class="section-title">Outputs</div>
+        <div class="node-outputs">
+          <div class="port-row">
+            <span class="port-label">Loop End</span>
+            <div class="port-dot output" data-port="loop-end-out" data-chunk="${chunk.id}"></div>
+          </div>
+        </div>
+      `;
+      
+      chunk.element = node;
+      
+      // Event listeners
+      node.addEventListener('mousedown', (e) => {
+        if (e.target === node || e.target.classList.contains('node-header') || 
+            e.target.classList.contains('playhead-progress') || 
+            e.target.classList.contains('node-playhead')) {
+          selectChunk(chunk.id);
+          draggingNode = chunk;
+          const rect = node.getBoundingClientRect();
+          nodeOffset.x = e.clientX - rect.left;
+          nodeOffset.y = e.clientY - rect.top;
+          e.preventDefault();
+        }
+      });
+      
+      // Input controls
+      const triggerBtn = node.querySelector('.trigger-btn');
+      triggerBtn.addEventListener('click', () => {
+        chunk.trigger();
+        updateNodeUI(chunk);
+        updateStatus(`${chunk.name} triggered`);
+      });
+      
+      const loopStartInput = node.querySelector('.loop-start-input');
+      loopStartInput.addEventListener('change', (e) => {
+        const value = parseFloat(e.target.value);
+        chunk.setLoopPoints(value, chunk.loopEnd);
+        updateStatus(`${chunk.name} loop start: ${value}`);
+      });
+      
+      const loopEndInput = node.querySelector('.loop-end-input');
+      loopEndInput.addEventListener('change', (e) => {
+        const value = parseFloat(e.target.value);
+        chunk.setLoopPoints(chunk.loopStart, value);
+        updateStatus(`${chunk.name} loop end: ${value}`);
+      });
+      
+      const transposeInput = node.querySelector('.transpose-input');
+      transposeInput.addEventListener('change', (e) => {
+        const value = parseInt(e.target.value);
+        chunk.setTranspose(value);
+        updateStatus(`${chunk.name} transpose: ${value > 0 ? '+' : ''}${value}`);
+      });
+      
+      document.getElementById('graph-container').appendChild(node);
+    }
+
+    function updateNodeUI(chunk) {
+      if (!chunk.element) return;
+      
+      // Update playhead
+      const playheadEl = chunk.element.querySelector(`[data-playhead="${chunk.id}"]`);
+      if (playheadEl) {
+        playheadEl.style.width = (chunk.playhead * 100) + '%';
+      }
+      
+      // Update trigger button
+      const triggerBtn = chunk.element.querySelector('.trigger-btn');
+      triggerBtn.classList.toggle('active', chunk.isTriggered);
+      
+      // Update trigger input port
+      const triggerPort = chunk.element.querySelector('[data-port="trigger"]');
+      triggerPort.classList.toggle('active', chunk.isTriggered);
+      
+      // Update loop end output port
+      const loopEndPort = chunk.element.querySelector('[data-port="loop-end-out"]');
+      loopEndPort.classList.toggle('active', chunk.loopEndPulse);
+    }
+
+    // ===== NODE DRAGGING =====
+    document.addEventListener('mousemove', (e) => {
+      if (draggingNode) {
+        const x = e.clientX - nodeOffset.x;
+        const y = e.clientY - nodeOffset.y;
+        draggingNode.position.x = x;
+        draggingNode.position.y = y;
+        draggingNode.element.style.left = x + 'px';
+        draggingNode.element.style.top = y + 'px';
+      }
+    });
+
+    document.addEventListener('mouseup', () => {
+      draggingNode = null;
+    });
+
+    // ===== PLAYBACK =====
+    async function togglePlay() {
+      if (!isPlaying) {
+        await Tone.start();
+        
+        // Create/recreate sequences for all chunks with notes
+        chunks.forEach(chunk => {
+          if (chunk.notes.length > 0) {
+            chunk.createSequence();
+            if (chunk.isTriggered) {
+              chunk.sequence.start();
+            }
+          }
+        });
+        
+        Tone.Transport.start();
+        isPlaying = true;
+        document.getElementById('play-btn').classList.add('playing');
+        document.getElementById('play-btn').textContent = '❚❚ Pause';
+        updateStatus('Playing');
+      } else {
+        Tone.Transport.pause();
+        isPlaying = false;
+        document.getElementById('play-btn').classList.remove('playing');
+        document.getElementById('play-btn').textContent = '▶ Play';
+        updateStatus('Paused');
+      }
+    }
+
+    function stopPlayback() {
+      Tone.Transport.stop();
+      chunks.forEach(chunk => {
+        chunk.stop();
+        updateNodeUI(chunk);
+      });
+      isPlaying = false;
+      document.getElementById('play-btn').classList.remove('playing');
+      document.getElementById('play-btn').textContent = '▶ Play';
+      updateStatus('Stopped');
+    }
+
+    // ===== PIANO ROLL =====
+    function resizePianoRoll() {
+      const canvas = document.getElementById('piano-roll-canvas');
+      const container = document.getElementById('piano-roll-canvas-container');
+      
+      const numNotes = PIANO_ROLL_CONFIG.highestNote - PIANO_ROLL_CONFIG.lowestNote + 1;
+      canvas.height = numNotes * PIANO_ROLL_CONFIG.noteHeight;
+      canvas.width = Math.max(container.clientWidth, PIANO_ROLL_CONFIG.pixelsPerBeat * 16 + PIANO_ROLL_CONFIG.keyWidth);
+      
+      drawPianoRoll();
+    }
+
+    function drawPianoRoll() {
+      const canvas = document.getElementById('piano-roll-canvas');
+      const ctx = canvas.getContext('2d');
+      const cfg = PIANO_ROLL_CONFIG;
+      
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      
+      const numNotes = cfg.highestNote - cfg.lowestNote + 1;
+      const beatsToShow = 16; // 4 bars
+      
+      // Draw piano keys
+      for (let i = 0; i < numNotes; i++) {
+        const y = i * cfg.noteHeight;
+        const midiNote = cfg.highestNote - i;
+        const noteName = Tone.Frequency(midiNote, 'midi').toNote();
+        const isBlackKey = noteName.includes('#');
+        
+        ctx.fillStyle = isBlackKey ? '#1a1a1a' : '#2a2a2a';
+        ctx.fillRect(0, y, cfg.keyWidth, cfg.noteHeight);
+        
+        ctx.strokeStyle = '#3a3a3a';
+        ctx.strokeRect(0, y, cfg.keyWidth, cfg.noteHeight);
+        
+        // Note name
+        if (!isBlackKey) {
+          ctx.fillStyle = '#666';
+          ctx.font = '9px monospace';
+          ctx.fillText(noteName, 4, y + cfg.noteHeight - 2);
+        }
+      }
+      
+      // Draw grid
+      ctx.strokeStyle = '#2a2a2a';
+      ctx.lineWidth = 1;
+      
+      // Vertical lines (beats)
+      for (let beat = 0; beat <= beatsToShow; beat++) {
+        const x = cfg.keyWidth + beat * cfg.pixelsPerBeat;
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, canvas.height);
+        ctx.stroke();
+        
+        // Subdivision lines
+        for (let sub = 1; sub < 4; sub++) {
+          const subX = x + (sub * cfg.pixelsPerBeat / 4);
+          ctx.strokeStyle = '#252525';
+          ctx.beginPath();
+          ctx.moveTo(subX, 0);
+          ctx.lineTo(subX, canvas.height);
+          ctx.stroke();
+          ctx.strokeStyle = '#2a2a2a';
+        }
+      }
+      
+      // Horizontal lines (notes)
+      for (let i = 0; i <= numNotes; i++) {
+        const y = i * cfg.noteHeight;
+        ctx.beginPath();
+        ctx.moveTo(cfg.keyWidth, y);
+        ctx.lineTo(canvas.width, y);
+        ctx.stroke();
+      }
+      
+      // Draw notes for selected chunk
+      if (selectedChunkId) {
+        const chunk = chunks.get(selectedChunkId);
+        if (chunk) {
+          chunk.notes.forEach(note => {
+            const noteIndex = cfg.highestNote - note.pitch;
+            const y = noteIndex * cfg.noteHeight + 1;
+            const x = cfg.keyWidth + note.start * cfg.pixelsPerBeat;
+            const width = note.duration * cfg.pixelsPerBeat - 2;
+            const height = cfg.noteHeight - 2;
+            
+            // Note body
+            ctx.fillStyle = chunk.color;
+            ctx.fillRect(x, y, width, height);
+            
+            // Note border
+            ctx.strokeStyle = '#5a9cff';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(x, y, width, height);
+            
+            // Velocity indicator
+            const alpha = note.velocity / 127;
+            ctx.fillStyle = `rgba(255, 255, 255, ${alpha * 0.3})`;
+            ctx.fillRect(x, y, width, height);
+          });
+        }
+      }
+    }
+
+    function onPianoMouseDown(e) {
+      const canvas = document.getElementById('piano-roll-canvas');
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      
+      if (!selectedChunkId) return;
+      const chunk = chunks.get(selectedChunkId);
+      
+      const cfg = PIANO_ROLL_CONFIG;
+      
+      // Check if clicking on existing note
+      const clickedNote = findNoteAtPosition(chunk, x, y);
+      
+      if (clickedNote) {
+        // Check if clicking near edge for resize
+        const noteX = cfg.keyWidth + clickedNote.start * cfg.pixelsPerBeat;
+        const noteWidth = clickedNote.duration * cfg.pixelsPerBeat;
+        
+        if (x > noteX + noteWidth - 10) {
+          // Resize mode
+          resizingNote = clickedNote;
+          dragStart = { x, y };
+        } else {
+          // Delete note
+          chunk.removeNote(clickedNote.id);
+          drawPianoRoll();
+          updateStatus('Note deleted');
+        }
+      } else {
+        // Add new note
+        const pitch = cfg.highestNote - Math.floor(y / cfg.noteHeight);
+        const beat = Math.floor((x - cfg.keyWidth) / cfg.pixelsPerBeat / cfg.gridSnap) * cfg.gridSnap;
+        
+        if (beat >= 0) {
+          chunk.addNote(pitch, beat, cfg.gridSnap, 100);
+          drawPianoRoll();
+          updateStatus(`Added note: ${Tone.Frequency(pitch, 'midi').toNote()}`);
+        }
+      }
+    }
+
+    function onPianoMouseMove(e) {
+      if (resizingNote && selectedChunkId) {
+        const canvas = document.getElementById('piano-roll-canvas');
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        
+        const cfg = PIANO_ROLL_CONFIG;
+        const deltaBeats = (x - dragStart.x) / cfg.pixelsPerBeat;
+        const newDuration = Math.max(cfg.gridSnap, resizingNote.duration + deltaBeats);
+        const snappedDuration = Math.round(newDuration / cfg.gridSnap) * cfg.gridSnap;
+        
+        resizingNote.duration = snappedDuration;
+        dragStart.x = x;
+        
+        drawPianoRoll();
+      }
+    }
+
+    function onPianoMouseUp(e) {
+      resizingNote = null;
+    }
+
+    function findNoteAtPosition(chunk, x, y) {
+      const cfg = PIANO_ROLL_CONFIG;
+      
+      for (const note of chunk.notes) {
+        const noteIndex = cfg.highestNote - note.pitch;
+        const noteY = noteIndex * cfg.noteHeight;
+        const noteX = cfg.keyWidth + note.start * cfg.pixelsPerBeat;
+        const noteWidth = note.duration * cfg.pixelsPerBeat;
+        
+        if (x >= noteX && x <= noteX + noteWidth &&
+            y >= noteY && y <= noteY + cfg.noteHeight) {
+          return note;
+        }
+      }
+      return null;
+    }
+
+    function clearNotes() {
+      if (selectedChunkId) {
+        const chunk = chunks.get(selectedChunkId);
+        chunk.notes = [];
+        drawPianoRoll();
+        updateStatus('All notes cleared');
+      }
+    }
+
+    // ===== UTILITY =====
+    function updateStatus(msg) {
+      document.getElementById('status').textContent = msg;
+    }
+
+    // ===== START =====
+    window.addEventListener('load', init);
+  </script>
+</body>
+</html>
